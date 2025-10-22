@@ -1,0 +1,22 @@
+storage "consul" {
+  address = "{{CONSUL_ADDRESS}}"
+  path    = "vault/"
+  token   = "{{CONSUL_TOKEN}}"
+}
+
+listener "tcp" {
+  address       = "0.0.0.0:8200"
+  tls_cert_file = "{{TLS_CERT_FILE}}"
+  tls_key_file  = "{{TLS_KEY_FILE}}"
+  tls_disable   = "{{TLS_DISABLE}}"
+}
+
+api_addr     = "{{API_ADDR}}"
+cluster_addr = "{{CLUSTER_ADDR}}"
+
+ui = true
+
+telemetry {
+  prometheus_retention_time = "30s"
+  disable_hostname = true
+}

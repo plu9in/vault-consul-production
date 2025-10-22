@@ -1,0 +1,149 @@
+# docker-compose.prod.yml
+version: '3.8'
+
+x-vault-common: &vault-common
+  image: vault:1.15.0
+  cap_add:
+    - IPC_LOCK
+  stop_grace_period: 30s
+  restart: unless-stopped
+  volumes:
+    - ./volumes/vault/data:/vault/data
+    - ./volumes/vault/logs:/vault/logs
+    - ./volumes/vault/audit:/vault/audit
+    - ./config/vault/vault.hcl:/vault/config/vault.hcl:ro
+    - ./secrets/tls/vault:/vault/tls:ro
+  networks:
+    vault-consul-net:
+
+x-consul-common: &consul-common
+  image: consul:1.16.0
+  stop_grace_period: 30s
+  restart: unless-stopped
+  volumes:
+    - ./volumes/consul/data:/consul/data
+    - ./config/consul/consul.hcl:/consul/config/consul.hcl:ro
+    - ./secrets/tls/consul:/consul/tls:ro
+  networks:
+    vault-consul-net:
+
+services:
+  # Consul Cluster - 3 nodes
+  consul-server1:
+    <<: *consul-common
+    container_name: consul-server1
+    hostname: consul-server1
+    command:
+      - "agent"
+      - "-server"
+      - "-bootstrap-expect=3"
+      - "-node=consul-server1"
+      - "-client=0.0.0.0"
+      - "-datacenter=dc1"
+      - "-data-dir=/consul/data"
+      - "-config-dir=/consul/config"
+      - "-ui"
+    environment:
+      - CONSUL_BIND_INTERFACE=eth0
+
+  consul-server2:
+    <<: *consul-common
+    container_name: consul-server2
+    hostname: consul-server2
+    command:
+      - "agent"
+      - "-server"
+      - "-node=consul-server2"
+      - "-client=0.0.0.0"
+      - "-datacenter=dc1"
+      - "-data-dir=/consul/data"
+      - "-config-dir=/consul/config"
+      - "-retry-join=consul-server1"
+    depends_on:
+      - consul-server1
+
+  consul-server3:
+    <<: *consul-common
+    container_name: consul-server3
+    hostname: consul-server3
+    command:
+      - "agent"
+      - "-server"
+      - "-node=consul-server3"
+      - "-client=0.0.0.0"
+      - "-datacenter=dc1"
+      - "-data-dir=/consul/data"
+      - "-config-dir=/consul/config"
+      - "-retry-join=consul-server1"
+    depends_on:
+      - consul-server1
+
+  # Vault Cluster - 3 nodes
+  vault-node1:
+    <<: *vault-common
+    container_name: vault-node1
+    hostname: vault-node1
+    environment:
+      - VAULT_API_ADDR=https://vault-node1:8200
+      - VAULT_CLUSTER_ADDR=https://vault-node1:8201
+    ports:
+      - "8200:8200"
+    depends_on:
+      - consul-server1
+      - consul-server2
+      - consul-server3
+
+  vault-node2:
+    <<: *vault-common
+    container_name: vault-node2
+    hostname: vault-node2
+    environment:
+      - VAULT_API_ADDR=https://vault-node2:8200
+      - VAULT_CLUSTER_ADDR=https://vault-node2:8201
+    depends_on:
+      - consul-server1
+      - consul-server2
+      - consul-server3
+      - vault-node1
+
+  vault-node3:
+    <<: *vault-common
+    container_name: vault-node3
+    hostname: vault-node3
+    environment:
+      - VAULT_API_ADDR=https://vault-node3:8200
+      - VAULT_CLUSTER_ADDR=https://vault-node3:8201
+    depends_on:
+      - consul-server1
+      - consul-server2
+      - consul-server3
+      - vault-node1
+
+  # Load Balancer
+  haproxy:
+    image: haproxy:2.8-alpine
+    container_name: vault-haproxy
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./config/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./secrets/tls/haproxy:/etc/ssl/private:ro
+    networks:
+      vault-consul-net:
+    depends_on:
+      - vault-node1
+      - vault-node2
+      - vault-node3
+    restart: unless-stopped
+
+networks:
+  vault-consul-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.100.0.0/24
+
+volumes:
+  consul-data:
+  vault-data:
